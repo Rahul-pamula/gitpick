@@ -3,9 +3,11 @@ import { useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { LayoutDashboard, LogOut, LogIn, UserCircle, BookOpen } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { isDemoMode } from '../services/supabase';
 
 export function Layout() {
   const { user, signOut } = useAuth();
+  const demoMode = isDemoMode();
   const location = useLocation();
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
@@ -27,6 +29,11 @@ export function Layout() {
       {/* Desktop Sidebar */}
       <nav className="hidden md:flex w-64 bg-white border-r border-zinc-200 flex-col p-4 flex-shrink-0 sticky top-0 h-screen">
         <Brand className="mb-8" />
+        {demoMode && (
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+            Demo Mode · Local mock data
+          </div>
+        )}
 
         <div className="flex flex-col space-y-1 flex-1">
           <Link
@@ -79,7 +86,14 @@ export function Layout() {
 
       {/* Mobile Top Bar */}
       <header className="md:hidden sticky top-0 z-30 bg-white border-b border-zinc-200 px-4 py-3 flex items-center justify-between shadow-sm">
-        <Brand />
+        <div className="flex items-center gap-2">
+          <Brand />
+          {demoMode && (
+            <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+              Demo
+            </span>
+          )}
+        </div>
         {user && (
           <button
             onClick={handleSignOut}

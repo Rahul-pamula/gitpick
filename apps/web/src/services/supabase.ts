@@ -1,4 +1,13 @@
 import { createClient } from '@supabase/supabase-js';
+import { createDemoSupabaseClient, DEMO_PROJECT_URL } from '../mocks/demoBackend';
+
+export const isDemoMode = () =>
+  Boolean(
+    typeof import.meta !== 'undefined' &&
+    import.meta.env &&
+    import.meta.env.DEV &&
+    import.meta.env.VITE_DEMO_MODE === 'true',
+  );
 
 const normalizeSupabaseValue = (value: string | null | undefined) => {
   const normalized = value?.trim();
@@ -39,6 +48,9 @@ const getStoredKey = () => {
 };
 
 export const getSupabaseConfig = () => {
+  if (isDemoMode()) {
+    return { url: DEMO_PROJECT_URL, key: 'demo-anon-key' };
+  }
   const url = getStoredUrl();
   const key = getStoredKey();
 
@@ -99,7 +111,21 @@ let _cachedClient: ReturnType<typeof createClient> | null = null;
 let _cachedUrl: string | null = null;
 let _cachedKey: string | null = null;
 
+let _demoClient: ReturnType<typeof createDemoSupabaseClient> | null = null;
+
 const getSupabaseClient = () => {
+  if (
+    typeof import.meta !== 'undefined' &&
+    import.meta.env &&
+    import.meta.env.DEV &&
+    import.meta.env.VITE_DEMO_MODE === 'true'
+  ) {
+    if (!_demoClient) {
+      _demoClient = createDemoSupabaseClient();
+    }
+    return _demoClient;
+  }
+
   const config = getSupabaseConfig();
   if (!config) return null;
 

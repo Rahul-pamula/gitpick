@@ -1,6 +1,6 @@
 # Contributing to GitPick
 
-Start with [Local development](docs/contributing/local-development.md). It covers prerequisites, environment configuration, and the repository layout. Follow the [Code of Conduct](CODE_OF_CONDUCT.md) and [Coding Standards](CODING_STANDARDS.md).
+Start with [Local development](docs/contributing/local-development.md) (and [AGENTS.md](AGENTS.md) if working with a coding agent). External contributors can preview UI changes immediately with `npm --prefix apps/web run dev:demo` without Supabase credentials. Follow the [Code of Conduct](CODE_OF_CONDUCT.md) and [Coding Standards](CODING_STANDARDS.md).
 
 ## Pull request workflow
 
