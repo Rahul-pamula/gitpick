@@ -1,27 +1,46 @@
 # Privacy and GitHub permissions
 
-## Sign-in and access
+GitPick is built to keep your shortlist private, avoid silent telemetry, and prevent unreviewed public writes on your GitHub account.
 
-GitPick uses GitHub sign-in through Supabase. Your profile and contribution records are protected by database ownership policies. Operational telemetry is not readable by browser users.
+## Sign-in and database access
 
-GitHub’s `public_repo` scope permits more public-repository operations than commenting alone. GitPick uses your token to post comments you review and submit. Read the consent screen and grant access only if you are comfortable with that scope.
+GitPick authenticates via **GitHub OAuth through Supabase Auth** using PKCE flow so access and provider tokens are never placed in URL fragments.
 
-## What gets posted
+- **Row Level Security (RLS):** Your profile (`users`), contribution pipeline (`tasks`), and contribution history (`reconciliation_events`, `contribution_milestones`) are strictly isolated by `user_id = auth.uid()`. Other users cannot read or edit your saved issues or notes.
+- **Private operational records:** Server-side operational tables (`audit_events`, `sync_health`, `ai_usage`) and the legacy archive schema (`gitpick_archive`) have browser access revoked.
 
-Saving, searching, opening details, checking GitHub, and moving an issue between stages do not post a comment. GitPick adds an invisible request marker to comments it submits so it can recover uncertain requests safely.
+## Why GitPick requests `public_repo`
 
-## Keep your account safe
+During sign-in, GitPick requests the `public_repo`, `read:user`, and `user:email` OAuth scopes.
 
-Service credentials stay on the backend. Do not share tokens, put secrets into your profile, or include them in bug reports. To revoke GitHub access, use GitHub Settings → Applications. Revoking access does not erase your existing public comments.
+- `read:user` and `user:email` identify your verified GitHub account handle (`@username`) and numeric GitHub user ID.
+- `public_repo` enables GitPick to post issue comments you review and submit on public repositories and to verify your contributions accurately with your own rate-limit quota.
+- **Read the consent screen carefully:** GitHub's `public_repo` scope permits broader public-repository actions than commenting alone. GitPick uses your token only for searching, verifying issue/PR facts, and posting comments you explicitly submit, and never accesses private repositories (`repo` scope is not requested). Grant access only if you are comfortable with GitHub's `public_repo` scope.
 
-For a private vulnerability report, use the repository’s security reporting instructions instead of a public issue.
+## What stays private vs what posts publicly
 
-## Understand stored data
+| Action                                                         | Visible on GitHub? | What happens                                                                                                                   |
+| -------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| Scanning **Discovery**                                         | No                 | Searches public issues using your token; caches results locally in browser storage for 15 minutes                              |
+| Clicking **Save** or **Add issue**                             | No                 | Saves a private row in your Supabase `tasks` table                                                                             |
+| Opening **Claim This Issue** or editing a draft                | No                 | Loads issue details and lets you edit locally without posting                                                                  |
+| Clicking **Check GitHub** or **Sync GitHub**                   | No                 | Read-only check of comments, assignees, and linked PRs                                                                         |
+| Changing stages, dropping, restoring, or preparing notes       | No                 | Updates only your private `tasks` row                                                                                          |
+| Clicking **Post comment on GitHub** (single or **Auto-claim**) | **Yes (Public)**   | Posts a public comment on the GitHub issue under your account, including an invisible request marker for safe timeout recovery |
 
-GitPick stores your profile, contribution records, notes links, and request evidence. Your repository comments remain public on GitHub. Access policies protect owned records; they do not make a public GitHub comment private.
+## Token storage and account safety
 
-Your GitHub connection token is stored in your browser alongside the persistent sign-in session, scoped to your account and Supabase project. This keeps mobile tab reopening from losing the connection. Signing out clears the active connection; switching accounts never reuses another account's token. Browser storage restrictions can limit persistence, and revoked GitHub access still requires reconnecting.
+- **No shared fallback token:** User-facing GitHub searches, writes, and verification require your own GitHub token. There is no shared operator token fallback.
+- **Browser persistence for your GitHub connection:** Your GitHub connection token is stored alongside your Supabase session in browser storage, scoped to your **user ID** and **Supabase project URL**, so refreshing sessions or reopening mobile browser tabs preserves your connection. Signing out clears the active connection; switching GitHub accounts never reuses another account's token.
+- **Server-only secrets:** Supabase service-role keys and optional AI provider keys (`GROQ_API_KEY`) stay exclusively on the backend and are never sent to the browser.
+- **Revoking access:** You can revoke GitPick's OAuth token anytime from **GitHub Settings → Applications → Authorized OAuth Apps**. Revoking access immediately prevents further GitHub API calls from GitPick, though it does not erase comments you already posted publicly on GitHub or delete your saved records in Supabase.
+- **Reporting vulnerabilities:** Never open a public issue with credentials or exploit details. Follow the repository's private security reporting policy.
 
-Retired application records are preserved in a backend-only archive. A self-service data export/deletion workflow and archive retention policy are still planned. Revoking GitHub OAuth access does not itself delete your GitPick records or public GitHub comments.
+## Stored data, zero telemetry, and archives
 
-Read the [security model](../reference/security.md) for technical boundaries and the [roadmap](../project/roadmap.md) for account-lifecycle work.
+- **Stored data:** GitPick stores your profile (`bio`, `skills`, `experience_level`, optional custom comment draft), contribution records (`tasks`, stage, PR link, HTTP(S) notes link), and duplicate-prevention request evidence (`engagement_log`).
+- **No silent maintainer telemetry:** In both the hosted app and self-hosted BYOB deployments, GitPick sends zero hidden telemetry back to the project maintainer about your GitHub username, searches, or repositories.
+- **Legacy archive:** Retired `tracked_issues` and legacy workspace records from earlier versions are preserved in `gitpick_archive` (inaccessible to browser roles). A self-service data export and account deletion workflow is tracked on the [Roadmap](../project/roadmap.md).
+- **Local MCP companion:** The optional `packages/scout-mcp` companion runs 100% offline on your machine with zero Supabase imports and zero cloud telemetry, storing local execution state in `.scout-tmp/state.json`.
+
+See the [Security model](../reference/security.md) for technical trust boundaries and idempotency guarantees.

@@ -1,35 +1,78 @@
 # Troubleshooting
 
-## Sign-in returns to the wrong page
+Common issues and step-by-step recovery procedures for the hosted GitPick app, Bring Your Own Backend (BYOB), and the optional local MCP companion.
 
-Use the sign-in link on the environment you intend to use. Development lives under `/gitpick/dev/`; production lives under `/gitpick/`. Each has a separate Supabase project. After cancelling GitHub consent, use **Back to sign in**.
+## Sign-in returns to the wrong page or environment
 
-If the profile cannot load, choose **Try again**. Do not recreate your profile to work around a temporary network error.
-
-Initial setup appears only when your account has no saved profile. Clearing your bio in **Profile & Settings** does not restart onboarding. Settings requires at least one skill before saving; a preset or a custom skill counts. Removing every skill shows an inline error and leaves the saved profile unchanged. Older profiles with no skills can still open Settings and add one without repeating setup. If you have already saved a profile and still see setup, check that you are using the same account and environment, then reload the application.
+- **Check the environment URL:** Production runs at `https://rahul-pamula.github.io/gitpick/` and Development runs at `https://rahul-pamula.github.io/gitpick/dev/`. Each environment points to its own Supabase project and has its own allowed OAuth redirect list. Start sign-in from the exact URL you intend to use.
+- **Cancelled GitHub consent:** If you cancelled on GitHub's authorization screen, click **Back to sign in** and start again.
+- **Profile fetch failure after sign-in:** If a transient network error interrupts profile loading, click **Try again**. Never clear storage or repeat onboarding to work around a temporary fetch error.
+- **Unexpected onboarding screen:** Initial setup (`/signin/onboard`) appears **only** when your account has no saved row in `public.users`. Clearing your bio in **Profile & Settings** does not restart onboarding. If you already saved a profile and still see onboarding, confirm you signed into the same GitHub account and the same environment (Prod vs Dev vs BYOB), then reload the page.
+- **Settings won't save ("at least one skill"):** **Profile & Settings** requires at least one skill (preset or custom) before saving. Removing every skill displays an inline validation error and keeps your existing saved profile unchanged.
 
 ## GitHub asks me to reconnect
 
-Your Supabase session and your GitHub access token have different lifetimes. GitPick preserves the GitHub connection across normal session refreshes and mobile tab reopening. If the token is missing, expired, or revoked, use **Reconnect GitHub** in Discovery with the same account; your saved profile and issues remain intact. Clearing browser storage or using private browsing can require reconnecting. GitPick verifies that the token belongs to your sign-in identity before posting or verifying contributions.
+Your Supabase login session and your GitHub OAuth `provider_token` have independent lifetimes.
+
+- GitPick persists the GitHub connection alongside your session (scoped to your user ID and Supabase project) so normal session refreshes and reopening mobile browser tabs do not drop your connection.
+- If the GitHub token is missing, expired, or revoked in GitHub Settings, click **Reconnect GitHub** in Discovery using the **same** GitHub account. Your saved profile, pipeline rows, and notes remain intact.
+- Using private/incognito browsing or clearing browser site data clears the local token and requires reconnecting.
+- If you see an identity mismatch error, confirm you re-authorized with the same GitHub account tied to your Supabase user.
 
 ## A comment request failed or timed out
 
-Open Saved, expand the issue, and choose **Check GitHub**. Do not repeatedly send the same request. The original comment may have succeeded even if your browser never received the response. An unresolved server reservation stays locked to prevent duplicates.
+If a comment submission in **Claim This Issue** or **Auto-claim** times out or loses network connectivity:
 
-## Discovery is slow or empty
+1. **Do not resubmit the comment.** The comment may already have been posted to GitHub even if your browser never received the confirmation response.
+2. Open **Saved** (`/app/saved`), expand the issue, and click **Check GitHub**.
+3. GitPick performs a read-only check of up to 500 comments on the issue to match your GitHub account and request marker, updating tracking if found.
+4. While a reservation is `uncertain`, the server blocks duplicate submissions for that issue—even if you edit the draft text. If automated recovery cannot confirm it (for example, on threads with >500 comments), inspect the GitHub issue directly.
 
-Wait for the current request to finish. GitHub rate limits and cold backend starts affect response time. Try a broader repository preference or fewer language constraints. Empty results do not mean your profile was lost.
+## Discovery is slow or returns no issues
+
+- **Wait for the active request:** GitPick prevents overlapping scans and caches discovery results per account/environment for 15 minutes. Let an in-flight scan finish before retrying.
+- **Cold starts & GitHub rate limits:** The first Edge Function invocation after an idle period can take a few extra seconds. If GitHub returns a secondary rate limit or auth error, wait briefly or reconnect GitHub.
+- **Zero matches:** Check [Set up your profile](../getting-started/profile.md), lower your minimum star threshold, switch to **Broad Fresh Search**, or add a broader primary language. Empty results never erase your saved profile or pipeline.
 
 ## My issue does not move to Merged
 
-Link the PR you authored in the same repository, then check GitHub. Closing an issue without evidence of your merged PR is insufficient. If you mark it merged yourself, GitPick labels that progress as user-tracked.
+- Closing an issue on GitHub does **not** prove your pull request was merged.
+- Open the issue in **Assigned** or **Review**, paste the full URL of the PR you authored in that repository, and click **Check GitHub**.
+- If a maintainer merged your work via cherry-pick or another branch and GitHub does not reflect your PR, you can mark the stage manually; GitPick labels it as user-tracked progress.
+
+## Bring Your Own Backend (BYOB) & CLI setup errors
+
+### `npx open-source-scout setup` times out on Postgres (port 5432)
+
+If a corporate firewall or VPN blocks outbound Postgres connections on port `5432`, `supabase db push` can time out. Switch to an unrestricted network, use the manual Supabase CLI flow in [Connect your own backend](../advanced/own-backend.md), or apply migrations in timestamp order via the Supabase Dashboard SQL Editor.
+
+### Partial migration / `42710` (`already exists`) error
+
+If a prior setup attempt stopped midway, your database may already contain some schema objects. Do not run migrations out of order or edit already-applied migration files. On a fresh personal BYOB project with no data to keep, reset the database from **Supabase Dashboard → Project Settings → Database** and re-run `supabase db push --linked`.
+
+### OAuth redirects back to localhost or 404s on GitHub Pages
+
+GitHub Pages does not natively serve client-side SPA callback routes. Make sure your Supabase Auth **Site URL** is set to your frontend's directory URL (e.g., `https://rahul-pamula.github.io/gitpick/`) and your **Redirect URLs** include both that URL and `?auth_callback=1`. Your GitHub OAuth App callback must point to `https://<YOUR_PROJECT_REF>.supabase.co/auth/v1/callback`.
+
+## Local MCP companion troubleshooting
+
+- **`git worktree` failed on shallow clone:** Check `git rev-parse --is-shallow-repository`. If `true`, run `git fetch --unshallow` and verify `git --version` is `2.20.0` or newer.
+- **Exit code 127 / `npx` or `node` not found in Claude Desktop (macOS):** GUI apps on macOS inherit a minimal `PATH`. Use the full path to your Node binary (such as `/opt/homebrew/bin/node` or `/usr/local/bin/node`) or run the local build directly as shown in [Optional local MCP companion](../advanced/local-mcp.md).
+- **`Author identity unknown` in CI tests:** CI runners lack global git identity settings. Configure `git config user.name` and `git config user.email` in the job setup step before running MCP tests.
+- **Does the local MCP send code to the cloud?** No. `packages/scout-mcp` is 100% offline with zero Supabase imports and zero telemetry; session state lives locally in `.scout-tmp/state.json`.
+- **Verify environment:** Run `npx open-source-scout-mcp doctor` to diagnose Node, Git, and worktree readiness.
 
 ## Documentation looks out of date
 
-The current production guide is [GitPick Docs](https://rahul-pamula.github.io/gitpick/docs). Old `Open_Source_Scout` links are no longer the application address. Dev lives under `/gitpick/dev/docs`.
-
-Reload an already-open tab after a release. If it still shows old content, compare a fresh private window and include the exact URL in your report. A successful release workflow can precede the separate Pages publication step; maintainers should check both.
+- The canonical production documentation URL is `https://rahul-pamula.github.io/gitpick/docs`. Legacy `Open_Source_Scout` URLs are deprecated. Development docs live at `https://rahul-pamula.github.io/gitpick/dev/docs`.
+- Already-open browser tabs continue running previously loaded JavaScript until reloaded. Refresh the tab—or compare in a fresh private window—before reporting stale content. Note that a release tag workflow finishes slightly before the separate GitHub Pages publication job completes.
 
 ## Reporting a bug
 
-Include the environment, page, steps, expected behavior, and exact error text. Remove email addresses, tokens, private repository names, and other personal data from screenshots. Never paste an authorization header or Supabase service key into an issue.
+When opening an issue on [GitHub](https://github.com/Rahul-pamula/gitpick/issues/new/choose), include:
+
+1. Environment (Production, Dev, Local, or BYOB) and exact URL.
+2. Page/stage and step-by-step reproduction steps.
+3. Expected vs actual behavior and exact error messages.
+
+Before posting, scrub email addresses, tokens, `Authorization` / `x-github-token` headers, Supabase service keys, and private repository names from logs and screenshots.

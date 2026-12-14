@@ -1,58 +1,76 @@
 # Manage your contributions
 
-Your pipeline is a compact work list. Open a row for the issue's links, evidence, and actions; keep it collapsed when you only need the title, repository, stage, and last update.
+Your contribution pipeline in **Mission Control** (`/app`) is a focused work list designed to track an issue from initial shortlist to merged pull request and technical interview notes. Keep rows collapsed to scan title, repository, stage, and last update; expand a row to inspect evidence, links, and stage actions.
 
 ## Understand each stage
 
-| Stage    | Meaning                                                     | Typical next step                             |
-| -------- | ----------------------------------------------------------- | --------------------------------------------- |
-| Saved    | Private shortlist, including requests awaiting confirmation | Review a request or check an uncertain result |
-| Claimed  | A request was sent, or progress was marked manually         | Wait for the maintainer; check assignment     |
-| Assigned | Assignment verified on GitHub or marked by you              | Work on the issue and link your PR            |
-| Review   | Your contribution is ready for review                       | Respond to feedback and check the linked PR   |
-| Merged   | Merge verified from a linked PR or marked by you            | Record contribution notes                     |
-| Dropped  | Work you have set aside                                     | Restore to Saved if you return to it          |
+| Stage        | Route             | Meaning                                                     | Typical next step                                                                 |
+| ------------ | ----------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| **Saved**    | `/app/saved`      | Private shortlist, including requests awaiting confirmation | Review the issue, submit a request, or run **Check GitHub** on an uncertain write |
+| **Claimed**  | `/app/automation` | A request comment was posted, or you marked it claimed      | Wait for the maintainer; click **Check GitHub** to verify assignment              |
+| **Assigned** | `/app/assigned`   | Assignment verified on GitHub or marked manually            | Implement your fix, open a PR, and link the PR URL                                |
+| **Review**   | `/app/review`     | Pull request opened and awaiting maintainer review          | Address review feedback and verify PR state                                       |
+| **Merged**   | `/app/merged`     | Linked PR verified as merged or marked completed manually   | Prepare and attach contribution / interview notes                                 |
+| **Dropped**  | `/app/dropped`    | Work you decided to set aside                               | Click **Restore to saved** if you return to it later                              |
 
-Discovery contains recommendations outside your saved pipeline. Saving an issue does not reserve it with the maintainer.
+> **Important:** Saving an issue in Discovery or via **Add issue** is strictly private. Maintainers only know you are interested after you post a comment or open a pull request on GitHub.
 
-## Organize the list
+## Organize and navigate the pipeline
 
-Search by title or repository. Group by repository when working across projects, and sort by recent updates or title. Groups can be collapsed. These controls change the view, not your records.
+- **Search:** Filter rows by issue title or `owner/repo` name.
+- **Group by repository:** Toggle repository grouping when juggling multiple issues across projects; groups collapse and expand independently.
+- **Sort:** Order by most recently updated or alphabetically by title.
+- **Keyboard accessibility:** Row headers and expand toggles are keyboard-navigable (`Enter` / `Space`). Display filters change your local view without modifying database records.
 
-The row and its expand control are keyboard-accessible. Relevant actions appear inside the expanded row; notes belong in Merged, and PR linking belongs in Assigned or Review.
+## Add an issue directly from GitHub
+
+If you found an issue outside GitPick's Discovery feed:
+
+1. Click **Add issue** in the Mission Control header from any pipeline stage.
+2. Paste the full GitHub issue URL (`https://github.com/owner/repo/issues/123`). Pull request URLs are rejected here—link PRs inside an existing contribution instead.
+3. Click **Save issue**. GitPick fetches the issue title and adds it privately to **Saved** without posting any comment.
+
+## Auto-claim up to three uncontested matches
+
+When you want to request multiple uncontested issues at once:
+
+1. Run a scan in **Discovery** first.
+2. Click **Auto-claim** in the Mission Control header. GitPick selects up to **3** open, unassigned issues with **0 comments** (at most **1 per repository**), excluding issues already in your pipeline.
+3. Uncheck any issue you do not want to request, review and customize the shared request message, and click **Post requests on GitHub**.
+4. GitPick checks each issue live before posting and sends requests **sequentially** using your GitHub token (no AI calls are used).
+5. Use **Stop after current request** to halt the remaining queue; requests already sent cannot be recalled. If a request fails or times out with an uncertain outcome, Auto-claim stops immediately so you can check GitHub first. Per-user and per-repo anti-spam limits still apply.
 
 ## Recover an uncertain request
 
-If a request times out, the GitHub comment may still have been posted. Open Saved, expand the issue, and choose **Check GitHub**. This reads the conversation and request evidence without posting again.
+Network timeouts or dropped connections can leave a comment request in an uncertain state—the comment may already exist on GitHub even if your browser never received the HTTP response.
 
-If confirmation is found, tracking updates. If it is not found, the outcome remains unresolved and duplicate submission is blocked. Inspect the actual thread; changing your draft will not bypass that reservation.
-
-Recovery checks up to 500 comments. Older requests without a recorded comment ID or marker may not be recoverable automatically.
+1. Open **Saved** (`/app/saved`) and expand the issue.
+2. Click **Check GitHub**. This performs a **read-only** scan of the issue conversation (up to 500 comments) for your authenticated GitHub login and GitPick's request evidence without posting again.
+3. If your comment is confirmed, GitPick completes the tracking update and moves the issue to **Claimed**.
+4. If confirmation is not found, the server keeps the reservation locked (`uncertain`) so a duplicate comment cannot be posted accidentally. Inspect the GitHub thread manually; editing your draft text will not bypass an unresolved reservation.
 
 ## Link and verify a pull request
 
-In Assigned or Review, enter the full URL of a PR you authored in the same repository. GitPick checks the author, repository, and PR state. It does not automatically discover every PR linked to an issue.
+Once you open a pull request on GitHub:
 
-Use **Check GitHub** for a specific contribution. The header's **Sync GitHub** checks up to five saved/active issues per batch, prioritizing older updates. It is not a continuous background guarantee.
+1. Open **Assigned** (`/app/assigned`) or **Review** (`/app/review`) and expand the contribution row.
+2. Paste the full URL of the pull request you authored in the **same repository** (for example, `https://github.com/owner/repo/pull/456`) and submit.
+3. GitPick verifies that the PR belongs to the same repository and was authored by your verified GitHub account, then tracks whether it is open, closed, or merged.
+4. Use **Check GitHub** inside a row to refresh one contribution on demand, or click **Sync GitHub** in the Mission Control header to check up to **5** saved/active issues per batch (prioritizing the oldest updates).
 
 ## Distinguish manual and verified progress
 
-You can mark progress yourself when you need to keep your work organized. The row distinguishes user-tracked changes from GitHub-verified evidence. Closing an issue is not enough to establish that your PR merged.
+You can always use manual stage controls (for example, marking an issue Assigned, Review, or Merged) to keep personal notes tidy when a project uses external trackers or unconventional workflows.
 
-## Drop, restore, and keep notes
+- GitPick labels each row's evidence source: **GitHub-verified** (`github`) when confirmed via GitHub API facts, versus **User-tracked** (`user`) when moved manually.
+- **Closing an issue never implies your PR merged.** Maintainers often close issues as duplicates or out of scope; GitPick requires evidence of your merged PR (or an explicit manual mark) to treat a contribution as Merged.
 
-**Drop issue** retains the record in Dropped. **Restore to saved** brings it back to your shortlist without submitting another comment.
+## Drop, restore, and prepare interview notes
 
-In Merged, expand a contribution and choose **Prepare interview notes** for an outline covering the problem, your changes, trade-offs, tests, and actual results. **Copy notes template** copies the outline with the issue and PR links. Fill it in using your own evidence, then attach an HTTP(S) document link. No AI request or token usage is involved. Check that the linked document's sharing permissions match your intent.
+- **Drop & Restore:** Click **Drop issue** on any active or saved item to move it to **Dropped** (`/app/dropped`). Click **Restore to saved** anytime to bring it back to your shortlist without posting another comment.
+- **Interview Defense & Contribution Notes:** When an issue reaches **Merged** (`/app/merged`), expand the row to build a durable technical summary before context fades:
+  1. Click **Prepare interview notes** to open a structured outline covering the **Problem**, **Changes**, **Trade-offs**, **Tests**, and **Actual results** (including the **STAR** framework: Situation, Task, Action, Result).
+  2. Click **Copy notes template** to copy the pre-populated outline—complete with issue and PR links—into Google Docs, Notion, or Markdown. No AI request or token usage occurs.
+  3. Paste your external HTTP(S) document URL into the **Notes URL** field and save. Check that your document's sharing permissions match your privacy preference.
 
-For the underlying state mapping, see [Contribution lifecycle](../reference/contribution-lifecycle.md).
-
-## Add an issue from GitHub
-
-Use **Add issue** in the Mission Control header from any pipeline stage. Paste a GitHub issue URL and choose **Save issue**. GitPick fetches the title and adds the issue to Saved without posting a comment. Pull request links are not accepted; link a PR from an existing contribution instead.
-
-## Auto-claim
-
-Use **Auto-claim** in the same header after scanning Discovery. GitPick suggests up to three open, unassigned issues with no comments, one per repository. Already-tracked issues are excluded. Review the selection and edit your message, then choose **Post requests on GitHub**.
-
-This sends assignment requests; maintainers decide whether to assign you. It uses your GitHub account and no AI. GitPick checks the live issue before each post and sends requests sequentially. If a request fails or its outcome is uncertain, the batch stops. Use **Stop after current request** to cancel the remaining queue; a request already sent cannot be recalled. Check GitHub before retrying an uncertain result. Individual anti-spam limits still apply.
+For the exact mapping between visible stages, database states, and verification rules, see [Contribution lifecycle](../reference/contribution-lifecycle.md).
