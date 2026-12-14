@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:demo": "VITE_DEMO_MODE=true vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "npm run typecheck:tests && npm run test:unit && npm run test:components",

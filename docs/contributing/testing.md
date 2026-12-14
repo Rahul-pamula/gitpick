@@ -13,7 +13,9 @@ npm --prefix apps/web run build -- --base=/gitpick/dev/
 npm --prefix apps/web run test:e2e
 ```
 
-The test command includes test typechecking, utility tests, and React/service tests. Browser tests cover auth recovery, contribution navigation, explicit draft submission, and documentation routes. Their backend responses are intercepted so they never post comments to real projects.
+The test command includes test typechecking, utility tests (including Demo Mode fixtures), and React/service tests (`ContributionPage.test.tsx`, `AuthProvider.test.tsx`, `DossierPanel.test.tsx`). Browser tests (`test:e2e`) cover auth recovery, contribution navigation, explicit draft submission, and documentation routes. Their Supabase and GitHub responses are intercepted via Playwright `page.route()`, so anyone can run them locally without live credentials or posting comments to real projects.
+
+To visually inspect UI changes in a real browser without backend setup, run `npm --prefix apps/web run dev:demo` (`VITE_DEMO_MODE=true`).
 
 ## Backend checks
 
