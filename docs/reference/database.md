@@ -1,42 +1,78 @@
 # Database reference
 
-The browser contribution pipeline uses `public.tasks`. The December 2026 consolidation copies legacy records into tasks, remaps history foreign keys, and moves original records into a private archive. Migrations are forward-only; do not edit already-applied migrations.
+GitPick uses Supabase PostgreSQL as the canonical store for profiles, contribution records, and server-owned request reservations. The December 2026 workspace consolidation unified the browser pipeline into `public.tasks`, remapped history foreign keys, and moved legacy tables into a private archive schema (`gitpick_archive`).
+
+> **Forward-only migrations:** Schema changes live in timestamped files under `supabase/migrations/`. Never edit already-applied migrations or alter shared tables directly in the Supabase Dashboard.
 
 ## Active relations
 
-| Relation                             | Purpose                                                                          |
-| ------------------------------------ | -------------------------------------------------------------------------------- |
-| `users`                              | User profile and discovery preferences; owned by the authenticated user          |
-| `tasks`                              | Canonical contribution record, status, checklist, PR URL, notes, comment outcome |
-| `engagement_log`                     | Server-owned comment reservations, duplicate prevention, and rate-limit evidence |
-| `reconciliation_events`              | Contribution history scoped through the owning task                              |
-| `contribution_milestones`            | Milestones scoped through the owning task                                        |
-| `autonomy_policy`, `execution_locks` | Compatibility support for the optional backend worker                            |
-| `audit_events`, `sync_health`        | Private operational records; browser access revoked                              |
-| `ai_usage`                           | Server-owned per-user AI quota windows                                           |
+| Relation                                           | Owner / Access                         | Purpose                                                                                                                                           |
+| -------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `public.users`                                     | Authenticated owner (RLS)              | Developer profile (`bio`, `skills`, `experience_level`, `github_handle`), custom draft settings, daily counters                                   |
+| `public.tasks`                                     | Authenticated owner (RLS)              | Canonical contribution pipeline record (`state`, `comment_status`, `match_score`, `claimed_via`, `contribution_checklist`, `interview_notes_url`) |
+| `public.engagement_log`                            | Service-owned writes; owner read       | Atomic comment reservations, SHA-256 `idempotency_key`, `github_comment_id`, and anti-spam rate-limit checks                                      |
+| `public.reconciliation_events`                     | Scoped through owning `tasks.id` (RLS) | Audit trail of GitHub sync and reconciliation checks                                                                                              |
+| `public.contribution_milestones`                   | Scoped through owning `tasks.id` (RLS) | Recorded lifecycle milestones for a contribution                                                                                                  |
+| `public.autonomy_policy`, `public.execution_locks` | Service / compatibility                | Distributed lock keys (`lock_key`, `expires_at`) and worker autonomy configuration                                                                |
+| `public.audit_events`, `public.sync_health`        | Backend-only (browser access revoked)  | Private operational telemetry and sync diagnostics                                                                                                |
+| `public.ai_usage`                                  | Server-owned (browser writes blocked)  | Rolling per-user AI quota accounting (24h and 1-minute windows)                                                                                   |
 
-`public.tracked_issues` is now a security-invoker compatibility view over tasks, not a second pipeline table. Current code uses tasks directly. The view supports reads from older open browser sessions during deployment.
+`public.tracked_issues` is a `security_invoker = true` compatibility view over `public.tasks` (read-only `SELECT` granted to `authenticated`), keeping already-open browser tabs functional during rolling deployments. All current application writes target `public.tasks` directly.
 
-## Identity and ownership
+## Key table contracts
 
-Tasks are unique by `(user_id, platform, external_url)`. An issue number alone is not unique across repositories. Row-level policies enforce ownership. Privileged recovery updates always include the authenticated user ID.
+### `public.users`
 
-Contribution stage changes go through `set_pipeline_state`, which changes the state and assignment/review metadata together. `confirm_engagement` is service-only and records the GitHub comment plus task activation in one transaction.
+- `id` (`uuid`, PK): Matches `auth.users.id`.
+- `github_handle` (`text`), `bio` (`text`), `skills` (`text[]`), `experience_level` (`text` constrained to `'Beginner' | 'Intermediate' | 'Senior'`).
+- `custom_comment_enabled` (`boolean`), `custom_comment_text` (`text`).
+- `automation_count_today` (`int`), `last_automation_date` (`date`).
 
-## Archived relations
+### `public.tasks`
 
-`gitpick_archive` retains the original `tracked_issues`, `workspaces`, and `workspace_links`. The retired `workspace_credentials`, cloud `task_sessions`, and `integrations` tables are removed only after a migration verifies that each is empty. The migration refuses to drop a populated table and does not use `CASCADE`. It is not exposed through the public API, and browser roles have no schema or table access. Existing data is preserved for recovery. The optional local MCP keeps its execution state locally.
+- `id` (`uuid`, PK), `user_id` (`uuid`, FK → `users.id`).
+- `platform` (`text`), `external_id` (`text`), `external_url` (`text`, normalized lowercase for GitHub).
+- **Unique index:** `(user_id, platform, external_url)` (`tasks_user_platform_url`). Issue numbers alone are not unique across repositories.
+- `title` (`text`), `repo_name` (`text`), `match_score` (`int`), `claimed_via` (`text`).
+- `state` (`public.execution_state`), `comment_status` (`'saved' | 'pending' | 'uncertain' | 'confirmed'`).
+- `contribution_checklist` (`jsonb`): Stores `{ maintainer_assigned, under_review, state_source, pr_url, pr_state, ... }`.
+- `interview_notes_url` (`text`), `needs_attention` (`boolean`), `created_at`, `updated_at` (`timestamptz`).
 
-Before deleting an archive, establish a retention policy and export any user data that must survive. A smaller table count is not a reason to delete contribution history.
+### `public.engagement_log`
+
+- Stores `user_id`, `repo_name` (lowercase `owner/repo`), `issue_number`, `intent`, `idempotency_key` (64-char SHA-256 hex), `github_comment_id`, and `created_at`.
+- Used by `reserve_engagement` to enforce duplicate locks and per-user/per-repo cooldowns.
+
+## Row Level Security & transactional RPCs
+
+Every user-facing table enforces strict RLS (`user_id = (SELECT auth.uid())`, or `EXISTS` join against `public.tasks` for child history tables). Edge Functions use the service role only for system-enforced invariants:
+
+- **`public.set_pipeline_state(p_id uuid, p_state text)`** (`SECURITY INVOKER`): Validates caller ownership, translates UI/pipeline states (`DISCOVERED`..`COMPLETED`/`REJECTED`) into `execution_state`, sets `state_source = 'user'`, and updates `maintainer_assigned` and `under_review` flags in `contribution_checklist` atomically.
+- **`public.reserve_engagement(...)`** (`SECURITY DEFINER`, `pg_advisory_xact_lock`): Checks for existing `idempotency_key` or active/unresolved reservation on the same `(user_id, repo_name, issue_number)` and enforces daily/cooldown limits before inserting the reservation row.
+- **`public.confirm_engagement(p_user uuid, p_task uuid, p_key text, p_comment text)`** (`SECURITY DEFINER`, `service_role` only): Records `github_comment_id`, sets `comment_status = 'confirmed'`, and activates `QUEUED` tasks to `ACTIVE` in one transaction.
+- **`validate_state_transition()`** trigger: Enforces allowed transitions on `public.tasks.state`.
+
+## Archived relations (`gitpick_archive`)
+
+During consolidation, legacy `tracked_issues`, `workspaces`, `workspace_links`, `workspace_credentials`, and `task_sessions` were moved out of `public` into `gitpick_archive` (`REVOKE ALL` from `PUBLIC`, `anon`, and `authenticated`). Empty retired tables (`workspace_credentials`, cloud `task_sessions`, `integrations`) are only dropped after a migration explicitly verifies each is empty (never using `CASCADE`).
+
+Do not purge `gitpick_archive` before establishing a formal retention policy and user export path. Never delete `engagement_log` rows indiscriminately—doing so removes duplicate-comment protection.
 
 ## Verification
 
-Database checks in `supabase/tests/database` use transactions and roll back fixtures. Test owner reads, cross-user denial, service-only functions, duplicate reservations, same issue numbers in different repos, and atomic review transitions. Validate a candidate migration inside a rollback transaction before applying it to Dev.
+Database regression suites in `supabase/tests/database/*.sql` run inside transactions and roll back all test fixtures, verifying:
+
+- Owner reads and cross-user RLS denial.
+- Service-only permissions on `confirm_engagement` and private tables.
+- Duplicate reservation rejection and identical issue numbers across different repositories.
+- Atomic state and checklist transitions via `set_pipeline_state`.
+
+Always rehearse a candidate migration inside a rollback transaction and verify the linked project ref before running `supabase db push`.
 
 ## Capacity planning
 
-A 500 MB database allowance is a storage budget, not a 500-user allowance. PostgreSQL catalogs, Auth records, table data, indexes, retained history, and dead tuples all consume space. Other free-plan limits, including function calls and egress, apply separately.
+On Supabase's free tier, a **500 MB** database limit covers PostgreSQL system catalogs, Auth users, table rows, B-tree/GIN indexes, retained history, and dead tuples (egress and function invocations have separate quotas):
 
-For example, 500 users with 100 saved contributions each create 50,000 task records. Budgeting an illustrative 2–4 KB per contribution including indexes gives roughly 100–200 MB before profiles, authentication, engagement history, and database overhead. This is a planning estimate, not a measured capacity or concurrency guarantee. Actual title lengths, checklist metadata, and retained history change it.
-
-Keep discovery results in the browser cache rather than inserting every search result into the database. Store contribution notes as links to the user's document. Inspect `pg_database_size(current_database())` and `pg_total_relation_size` periodically, set a storage warning threshold below the plan limit, and define retention before purging audit or archive records. Deleting duplicate-prevention reservations can allow repeated public comments; they are not disposable logs.
+- **Illustrative estimate:** 500 users × 100 saved contributions = 50,000 rows in `tasks`. At ~2–4 KB per row including indexes and child events, that is roughly 100–200 MB before `users`, `auth`, and `engagement_log` overhead.
+- **Design mitigations:** Discovery search results stay in browser `sessionStorage` rather than writing every scanned issue to PostgreSQL; interview notes store lightweight external HTTP(S) URLs instead of full document blobs.
+- **Monitoring:** Periodically inspect `pg_database_size(current_database())` and `pg_total_relation_size('public.tasks')`, and set storage alerts well below the plan ceiling.

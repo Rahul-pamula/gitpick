@@ -1,10 +1,10 @@
 # API reference
 
-Base URL: `https://PROJECT.supabase.co/functions/v1`. Browser calls send a Supabase bearer session and public API key. GitHub operations that act for the user also send `x-github-token`. Never substitute a service key in a browser call.
+Base URL: `https://<PROJECT_REF>.supabase.co/functions/v1`. All browser requests call Supabase Edge Functions with JSON payloads, a valid Supabase Auth session, and the public anon key. Endpoints that search, post, or verify GitHub state also require the caller's GitHub OAuth token in `x-github-token`. Never send a service-role key from the browser.
 
 ## Authentication
 
-Requests use `POST` with JSON and these headers:
+Every request uses `POST` with `Content-Type: application/json` and these headers:
 
 ```http
 Content-Type: application/json
@@ -13,28 +13,26 @@ Authorization: Bearer <supabase-access-token>
 x-github-token: <github-provider-token>
 ```
 
-The final header is required for user GitHub writes and verified contribution checks. Keep these tokens out of logs and shared screenshots. The browser service modules are the recommended client implementation; these contracts also help debug a request.
+Keep `Authorization` and `x-github-token` headers out of logs, bug reports, and screenshots. The browser service modules (`apps/web/src/services/`) are the canonical client implementation.
 
-## Tracking
+## Tracking (`tracking`)
 
-POST `tracking` with an `action`:
+`POST /functions/v1/tracking` dispatches on `action`:
 
-| Action             | Fields                                                | Result                                                     |
-| ------------------ | ----------------------------------------------------- | ---------------------------------------------------------- |
-| `list`             | optional `state`, `limit` (1–1000)                    | `{ data: Task[] }`, newest first                           |
-| `save`             | `issueData.external_url`, title, optional match score | Saves a shortlist item without posting                     |
-| `fetch_and_save`   | `github_url`                                          | Fetches issue metadata and saves privately                 |
-| `update_state`     | `id`, `state`                                         | Atomic stage and review-marker update                      |
-| `update_notes_url` | `id`, `notes_url`                                     | Saves an HTTP(S) notes link; empty string removes it       |
-| `update_checklist` | `id`, `checklist`                                     | Updates supported review/notes fields                      |
-| `reconcile`        | `id`                                                  | Reads GitHub evidence; never posts a comment               |
-| `link_pr`          | `id`, `pr_url`                                        | Verifies author and repository, links the PR and its state |
+| Action             | Required / Optional Fields                                                   | Behavior & Result                                                                                                 |
+| ------------------ | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `list`             | Optional `state`, `limit` (1–1000, default 1000)                             | Returns `{ data: Task[] }` ordered newest first                                                                   |
+| `save`             | `issueData` (`external_url`, `title`, optional `match_score`, `claimed_via`) | Saves a private shortlist record in `Saved` without posting to GitHub                                             |
+| `fetch_and_save`   | `github_url` (GitHub issue URL; PR URLs rejected with `400`)                 | Fetches live issue metadata and saves privately to `Saved`                                                        |
+| `update_state`     | `id`, `state`                                                                | Atomically updates stage and assignment/review markers via `set_pipeline_state`                                   |
+| `update_notes_url` | `id`, `notes_url`                                                            | Validates and stores an HTTP(S) notes URL (`""` clears it)                                                        |
+| `update_checklist` | `id`, `checklist`                                                            | Updates supported checklist progress fields                                                                       |
+| `reconcile`        | `id`                                                                         | Read-only GitHub check of comments/assignees/linked PR; never posts a comment                                     |
+| `link_pr`          | `id`, `pr_url`                                                               | Verifies PR author matches caller's GitHub login and repository matches task, then stores PR link and merge state |
 
-Allowed stage values: `DISCOVERED`, `EVALUATED`, `DRAFTED`, `ENGAGED`, `ASSIGNED`, `REVIEW`, `COMPLETED`, `REJECTED`.
+Supported `state` values for `update_state`: `DISCOVERED`, `EVALUATED`, `DRAFTED`, `ENGAGED`, `ASSIGNED`, `REVIEW`, `COMPLETED`, `REJECTED`.
 
-### Save and update an issue
-
-Example `tracking` payload; replace the repository and issue with a real public issue:
+### Save, transition, and PR-link examples
 
 ```json
 {
@@ -46,13 +44,17 @@ Example `tracking` payload; replace the repository and issue with a real public 
 }
 ```
 
-Use the returned record ID in later requests:
+Use the returned task UUID in subsequent updates:
 
 ```json
-{ "action": "update_state", "id": "<task-uuid>", "state": "REVIEW" }
+{
+  "action": "update_state",
+  "id": "<task-uuid>",
+  "state": "REVIEW"
+}
 ```
 
-To verify a pull request:
+Verify and attach a pull request you authored in the same repository:
 
 ```json
 {
@@ -62,19 +64,31 @@ To verify a pull request:
 }
 ```
 
-The PR must belong to the authenticated GitHub account and the issue's repository. See [Contribution lifecycle](contribution-lifecycle.md) for stage semantics.
+See [Contribution lifecycle](contribution-lifecycle.md) for how pipeline stages map to database states.
 
-## Comment submission
+## Comment submission (`engage`)
 
-POST `engage` with `owner`, `repo`, `number`, `draft`, and `intent`. Drafts must contain 1–10,000 characters. Supported intents are `REQUEST_ASSIGNMENT`, `PROPOSE_SOLUTION`, `ASK_CLARIFICATION`, and `EXPRESS_INTEREST`.
+`POST /functions/v1/engage` submits a reviewed comment to a GitHub issue:
 
-The server saves the task, reserves the request atomically, posts using the verified user token, and confirms tracking. It returns `{ data: { commentId, url, trackingPending } }`. `trackingPending` means the comment succeeded but the final tracking write needs recovery. Do not retry the POST automatically. Use `tracking/reconcile`.
+```json
+{
+  "owner": "owner",
+  "repo": "repository",
+  "number": 123,
+  "draft": "Hi, I reproduced this in local tests and would like to submit a fix.",
+  "intent": "REQUEST_ASSIGNMENT",
+  "require_uncontested": true
+}
+```
 
-Duplicate or unresolved requests return 409. Atomic limits default to 5 requests per user per 24 hours, 2 per repository, a 30-minute repository cooldown, and 50 system-wide. Operators can configure these values. Reservations count even when a network outcome is uncertain.
+- **Validation:** `draft` must be 1–10,000 characters. `intent` must be one of `REQUEST_ASSIGNMENT`, `PROPOSE_SOLUTION`, `ASK_CLARIFICATION`, or `EXPRESS_INTEREST`.
+- **Execution order:** Verifies caller GitHub identity → checks live issue state (and uncontested check if requested) → saves task → calls `reserve_engagement` → posts comment on GitHub with request marker → calls `confirm_engagement`.
+- **Response:** `{ data: { commentId, url, trackingPending } }`. If `trackingPending` is `true`, the GitHub comment succeeded while the final DB confirmation failed—**do not retry the POST**; call `tracking` with `action: "reconcile"`.
+- **Anti-spam & idempotency limits:** Duplicate or unresolved requests return `409`. Atomic limits default to **5 requests per user per 24h**, **2 per repository per 24h**, a **30-minute repository cooldown**, and **50 system-wide** (configurable by operators). Unresolved reservations count against quotas to prevent burst retries.
 
 ## Search
 
-`search` accepts `repoQuery`, optional `fallbackRepoQuery`, a direct issue `query`, `issueFilters`, `minStars`, and `limit` (default 10). At least `repoQuery` or `query` is required. Example:
+`POST /functions/v1/search` runs profile-calibrated GitHub discovery using the caller's `x-github-token`. Accepts `repoQuery`, optional `fallbackRepoQuery`, direct issue `query`, `issueFilters`, `minStars`, and `limit` (default 10). At least `repoQuery` or `query` is required.
 
 ```json
 {
@@ -86,34 +100,39 @@ Duplicate or unresolved requests return 409. Atomic limits default to 5 requests
 }
 ```
 
-The response contains `data` plus `meta.total_fetched`, `total_eligible`, `filtered_out`, and `stage`. Eligible results are capped at two issues per repository. The authenticated path prefers GraphQL, with REST fallback when necessary.
+Returns `{ data: NormalizedIssue[], meta: { total_fetched, total_eligible, filtered_out, stage } }`. Eligible results are capped at **2 issues per repository**. The authenticated path prefers GitHub GraphQL search and halts cleanly on auth, permission, or rate-limit errors instead of bursting REST fallbacks.
 
-## Issue details and AI
+## Issue details and AI (`dossier` & `evaluate`)
 
-`dossier` accepts an `action`:
+`POST /functions/v1/dossier` handles issue inspection and optional draft generation via `action`:
 
-| Action           | Input                                                     |
-| ---------------- | --------------------------------------------------------- |
-| `get_issue`      | `owner`, `repo`, `number`                                 |
-| `get_comments`   | Same target plus optional `page`                          |
-| `generate_draft` | `issue`, `comments`, profile text, and supported `intent` |
-| `claim_status`   | `issue` and `comments`                                    |
+| Action           | Payload Fields                             | Purpose                                                     |
+| ---------------- | ------------------------------------------ | ----------------------------------------------------------- |
+| `get_issue`      | `owner`, `repo`, `number`                  | Fetches normalized issue details and live status            |
+| `get_comments`   | `owner`, `repo`, `number`, optional `page` | Fetches paginated GitHub comments                           |
+| `generate_draft` | `issue`, `comments`, `profile`, `intent`   | Optional AI-assisted draft generation (subject to AI quota) |
+| `claim_status`   | `issue`, `comments`                        | Assesses whether an issue is already claimed or contested   |
 
-`evaluate` accepts an `issue` or an `issues` array plus profile text. A batch contains 1–5 issues and returns per-item success or error entries. Check each entry even when the HTTP response is successful.
+`POST /functions/v1/evaluate` accepts a single `issue` or an `issues` array (1–5 items) plus `profile` (and optional `relevanceBreakdown`). Batch responses return per-item success or error entries—always inspect each entry even on HTTP `200`.
 
-AI calls default to 30 units per rolling 24-hour window and 5 per minute per user. Operators can configure `GITPICK_AI_DAILY_LIMIT` and `GITPICK_AI_MINUTE_LIMIT`. Batches consume one unit per issue. A quota error does not disable ordinary issue browsing.
+AI endpoints enforce rolling per-user quotas in `public.ai_usage`: **30 units per 24 hours** and **5 per minute** by default (configurable via `GITPICK_AI_DAILY_LIMIT` and `GITPICK_AI_MINUTE_LIMIT`), consuming 1 unit per issue. Quota exhaustion never blocks normal issue browsing or manual commenting.
 
 ## Other endpoints
 
-- `search`: profile-based GitHub issue discovery with caller-token support and bounded requests.
-- `dossier`: issue facts, comments, optional draft generation, and claim assessment.
-- `evaluate`: single or bounded batch AI evaluation; server-side quota applies.
-- `sync`: checks up to five active/saved issues, returns checked count and per-issue errors.
-- `worker`: compatibility endpoint for explicitly configured autonomy policies; not exposed as bulk posting in the current UI.
-- `global-sync`: retired; authenticated service callers receive 410. User-token verification runs through `sync`.
+- **`sync`:** `POST /functions/v1/sync` verifies up to **5** saved/active issues per batch using the caller's GitHub token, returning checked counts and per-issue errors.
+- **`worker`:** Compatibility endpoint for explicitly configured autonomy policies (`autonomy_policy`); not exposed as bulk posting in the browser UI.
+- **`global-sync`:** Retired; authenticated service callers receive `410 Gone`.
 
 ## Errors and recovery
 
-Errors return `{ error: string }`. Handle 400 invalid input, 401 expired/mismatched identity, 409 existing request, and 429 quota exhaustion explicitly. GitHub and AI calls have deadlines. A request timeout after a GitHub write is an uncertain result, not proof that nothing happened.
+Error responses follow `{ "error": "<message>" }`:
 
-Recovery reads up to 500 comments and matches the authenticated author plus a known comment ID or request marker. If evidence is not found, it leaves the request unresolved. Legacy unmarked requests may require inspection of the GitHub conversation.
+| Status | Meaning                                              | Recommended Client Action                                       |
+| ------ | ---------------------------------------------------- | --------------------------------------------------------------- |
+| `400`  | Invalid URL, payload, or state                       | Fix input before retrying                                       |
+| `401`  | Expired Supabase session or GitHub identity mismatch | Refresh session or reconnect the matching GitHub account        |
+| `409`  | Duplicate or unresolved request reservation          | Run `tracking` (`reconcile`) or inspect GitHub; do not repost   |
+| `410`  | Retired endpoint (`global-sync`)                     | Use user-scoped `sync` instead                                  |
+| `429`  | Rate limit or AI quota reached                       | Wait for cooldown/window reset; normal browsing stays available |
+
+Read-only recovery (`tracking` `reconcile`) inspects up to **500 comments** matching the authenticated GitHub user and either the recorded `github_comment_id` or GitPick's invisible request marker. If no matching evidence is found, the reservation remains unresolved (`uncertain`) to prevent duplicate comments.
