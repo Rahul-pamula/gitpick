@@ -26,8 +26,18 @@ import { EditableInterviewNotesBlock } from '../components/EditableInterviewNote
 import { supabase, getGitHubTokenHeaders } from '../services/supabase';
 import { edgeError } from '../services/edgeError';
 
-const button =
-  'inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600';
+const buttonBase =
+  'inline-flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2';
+const neutralButton = `${buttonBase} border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 focus-visible:outline-emerald-600`;
+const stageButton = (stage: 'assigned' | 'review' | 'merged') => {
+  const hover = {
+    assigned: 'hover:bg-blue-100 focus-visible:outline-blue-700',
+    review: 'hover:bg-violet-100 focus-visible:outline-violet-700',
+    merged: 'hover:bg-emerald-100 focus-visible:outline-emerald-700',
+  }[stage];
+  return `${buttonBase} border-transparent ${pipelineStages[stage].color} ${hover}`;
+};
+const destructiveButton = `${buttonBase} border-red-200 bg-red-50 text-red-800 hover:bg-red-100 hover:text-red-900 focus-visible:outline-red-700`;
 
 function ContributionRow({ issue, ctx }: { issue: Task; ctx: MissionControlContextType }) {
   const [expanded, setExpanded] = useState(false);
@@ -150,7 +160,12 @@ function ContributionRow({ issue, ctx }: { issue: Task; ctx: MissionControlConte
           )}
           <div className="flex flex-wrap gap-2">
             {issueUrl && (
-              <a href={issueUrl} target="_blank" rel="noopener noreferrer" className={button}>
+              <a
+                href={issueUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={neutralButton}
+              >
                 GitHub issue <ArrowUpRight size={14} />
               </a>
             )}
@@ -159,29 +174,40 @@ function ContributionRow({ issue, ctx }: { issue: Task; ctx: MissionControlConte
                 href={safeWebUrl(issue.pr_url)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={button}
+                className={neutralButton}
               >
                 <GitPullRequest size={14} /> Pull request <ArrowUpRight size={14} />
               </a>
             )}
             {stage === 'saved' && (
-              <button className={button} onClick={() => issueUrl && ctx.openDossier(issueUrl)}>
+              <button
+                className={neutralButton}
+                onClick={() => issueUrl && ctx.openDossier(issueUrl)}
+              >
                 Review & request
               </button>
             )}
             {stage !== 'dropped' && (
-              <button disabled={pending} className={button} onClick={() => void run(verify)}>
+              <button disabled={pending} className={neutralButton} onClick={() => void run(verify)}>
                 <RefreshCw size={13} className={busy ? 'animate-spin' : ''} />
                 Check GitHub
               </button>
             )}
             {stage === 'claimed' && (
-              <button disabled={pending} className={button} onClick={() => void move('ASSIGNED')}>
+              <button
+                disabled={pending}
+                className={stageButton('assigned')}
+                onClick={() => void move('ASSIGNED')}
+              >
                 Mark assigned
               </button>
             )}
             {stage === 'assigned' && (
-              <button disabled={pending} className={button} onClick={() => void move('REVIEW')}>
+              <button
+                disabled={pending}
+                className={stageButton('review')}
+                onClick={() => void move('REVIEW')}
+              >
                 Move to review
               </button>
             )}
@@ -189,29 +215,41 @@ function ContributionRow({ issue, ctx }: { issue: Task; ctx: MissionControlConte
               <>
                 <button
                   disabled={pending}
-                  className={button}
+                  className={stageButton('merged')}
                   onClick={() => void move('COMPLETED')}
                 >
                   Mark merged
                 </button>
-                <button disabled={pending} className={button} onClick={() => void move('ASSIGNED')}>
+                <button
+                  disabled={pending}
+                  className={stageButton('assigned')}
+                  onClick={() => void move('ASSIGNED')}
+                >
                   Back to assigned
                 </button>
               </>
             )}
             {stage === 'merged' && (
-              <button disabled={pending} className={button} onClick={() => void move('REVIEW')}>
+              <button
+                disabled={pending}
+                className={stageButton('review')}
+                onClick={() => void move('REVIEW')}
+              >
                 Back to review
               </button>
             )}
             {stage === 'dropped' ? (
-              <button disabled={pending} className={button} onClick={() => void move('DISCOVERED')}>
+              <button
+                disabled={pending}
+                className={neutralButton}
+                onClick={() => void move('DISCOVERED')}
+              >
                 Restore to saved
               </button>
             ) : (
               <button
                 disabled={pending}
-                className={`${button} hover:text-red-700`}
+                className={destructiveButton}
                 onClick={() => void move('REJECTED')}
               >
                 Drop issue
@@ -242,7 +280,7 @@ function ContributionRow({ issue, ctx }: { issue: Task; ctx: MissionControlConte
                   placeholder="https://github.com/owner/repo/pull/123"
                   className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm"
                 />
-                <button disabled={pending || !prUrl.trim()} className={button}>
+                <button disabled={pending || !prUrl.trim()} className={neutralButton}>
                   Save PR
                 </button>
               </div>
@@ -347,7 +385,7 @@ export function ContributionPage({ stage }: { stage: PipelineStage }) {
         {ctx.trackingError ? (
           <div role="alert" className="p-8 text-center text-sm">
             <p>{ctx.trackingError}</p>
-            <button className={`${button} mt-3`} onClick={() => void ctx.fetchPipeline()}>
+            <button className={`${neutralButton} mt-3`} onClick={() => void ctx.fetchPipeline()}>
               Try again
             </button>
           </div>
@@ -373,11 +411,11 @@ export function ContributionPage({ stage }: { stage: PipelineStage }) {
                   : 'Issues appear here as you move through your contribution workflow.'}
             </p>
             {query ? (
-              <button className={`${button} mt-5`} onClick={() => setQuery('')}>
+              <button className={`${neutralButton} mt-5`} onClick={() => setQuery('')}>
                 Clear search
               </button>
             ) : (
-              <Link className={`${button} mt-5`} to="/app/discovery">
+              <Link className={`${neutralButton} mt-5`} to="/app/discovery">
                 Explore Discovery <ArrowUpRight size={14} />
               </Link>
             )}

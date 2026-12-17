@@ -11,7 +11,7 @@
     "lint": "oxlint",
     "test": "npm run typecheck:tests && npm run test:unit && npm run test:components",
     "preview": "vite preview",
-    "test:unit": "tsx --test \"src/**/*.test.ts\"",
+    "test:unit": "tsx --test --test-concurrency=1 \"src/**/*.test.ts\"",
     "test:components": "vitest run",
     "test:e2e": "playwright test",
     "typecheck:tests": "tsc --noEmit -p tsconfig.test.json"
