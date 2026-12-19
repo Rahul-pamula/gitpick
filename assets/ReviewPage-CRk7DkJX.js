@@ -1,0 +1,1 @@
+import{t as e}from"./ContributionPage-D_L53RmS.js";import{E as t}from"./index-CIK52aJo.js";var n=t();function r(){return(0,n.jsx)(e,{stage:`review`})}export{r as ReviewPage};
