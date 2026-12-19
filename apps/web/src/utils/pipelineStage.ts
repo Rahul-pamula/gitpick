@@ -33,9 +33,25 @@ export const pipelineStages: Record<
   dropped: {
     label: 'Dropped',
     description: 'Issues you set aside. Restore one whenever you are ready to return.',
-    color: 'text-zinc-600 bg-zinc-100',
+    color: 'text-red-700 bg-red-50',
   },
 };
+
+export function pipelineTabStyles(stage: PipelineStage | null, active: boolean) {
+  if (active && stage && stage !== 'saved') {
+    return {
+      tab: `${pipelineStages[stage].color} shadow-xs`,
+      count: 'bg-current/10 text-current',
+    };
+  }
+
+  return {
+    tab: active
+      ? 'bg-zinc-900 text-white shadow-xs'
+      : 'text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100/80',
+    count: active ? 'bg-zinc-700 text-zinc-100' : 'bg-zinc-100 text-zinc-600',
+  };
+}
 
 export function pipelineStage(task: Task): PipelineStage {
   if (task.state === 'REJECTED') return 'dropped';

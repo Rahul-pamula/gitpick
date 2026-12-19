@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { pipelineStage } from '../utils/pipelineStage';
+import { pipelineStage, pipelineTabStyles } from '../utils/pipelineStage';
 import { edgeError } from '../services/edgeError';
 import { fetchPipelineRecords } from '../services/pipelineService';
 import { useAuth } from '../contexts/AuthContext';
@@ -542,7 +542,13 @@ export function MissionControl() {
         {/* Workflow Tabs */}
         <div className="bg-white border border-zinc-200 rounded-xl p-1.5 shadow-sm flex gap-1 overflow-x-auto">
           {[
-            { to: '/app/discovery', label: 'Discovery', icon: Search, count: scoutedIssues.length },
+            {
+              stage: null,
+              to: '/app/discovery',
+              label: 'Discovery',
+              icon: Search,
+              count: scoutedIssues.length,
+            },
             ...(
               [
                 ['saved', 'Saved', Bookmark],
@@ -553,6 +559,7 @@ export function MissionControl() {
                 ['dropped', 'Dropped', ArchiveX],
               ] as const
             ).map(([stage, label, icon]) => ({
+              stage,
               to: `/app/${stage === 'claimed' ? 'automation' : stage}`,
               label,
               icon,
@@ -561,24 +568,19 @@ export function MissionControl() {
           ].map((tab) => {
             const Icon = tab.icon;
             const active = location.pathname.includes(tab.to.replace('/app', ''));
+            const tabStyles = pipelineTabStyles(tab.stage, active);
             return (
               <Link
                 key={tab.to}
                 to={tab.to}
                 aria-current={active ? 'page' : undefined}
-                className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-all ${
-                  active
-                    ? 'bg-zinc-900 text-white shadow-xs'
-                    : 'text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100/80'
-                }`}
+                className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-all ${tabStyles.tab}`}
               >
                 <Icon size={14} />
                 <span>{tab.label}</span>
                 {tab.count > 0 && (
                   <span
-                    className={`ml-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded-full ${
-                      active ? 'bg-zinc-700 text-zinc-100' : 'bg-zinc-100 text-zinc-600'
-                    }`}
+                    className={`ml-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded-full ${tabStyles.count}`}
                   >
                     {tab.count}
                   </span>
